@@ -209,3 +209,35 @@ test("decision batch reports top-level credits", async () => {
   await client.makeDecision("is_b2b", { records: [{ domain: "a.example" }, { domain: "b.example" }] });
   assert.equal(client.budget.reported, 0.28);
 });
+
+test("refused reservation leaves the budget untouched", () => {
+  const budget = new CreditBudget(10);
+  assert.equal(budget.reserve([["decision", 2]], "POST /decisions"), 3); // plus the first-use allowance
+  assert.throws(() => budget.reserve([["company", 20]], "GET /company"), BudgetExceededError);
+  assert.equal(budget.reserved, 3);
+  assert.equal(budget.published, 2);
+  // The refused request kept no allowance: a category already seen is charged plainly.
+  assert.equal(budget.reserve([["decision", 1]], "POST /decisions"), 1);
+  assert.equal(budget.reserved, 4);
+  // A reservation that fits still succeeds after the refusal.
+  assert.equal(budget.reserve([["company", 5]], "GET /company"), 5);
+  assert.equal(budget.reserved, 9);
+});
+
+test("release returns a refused request's hold", () => {
+  const budget = new CreditBudget(100);
+  const hold = budget.reserve([["decision", 4]], "POST /decisions");
+  assert.equal(hold, 5);
+  budget.release(hold, 4);
+  assert.equal(budget.reserved, 0);
+  assert.equal(budget.published, 0);
+  assert.equal(budget.summary().reserved_by_this_code, 0);
+});
+
+test("release never drives the budget negative", () => {
+  const budget = new CreditBudget(10);
+  assert.equal(budget.reserve([["company", 2]], "GET /company"), 2);
+  budget.release(5, 9);
+  assert.equal(budget.reserved, 0);
+  assert.equal(budget.published, 0);
+});

@@ -230,3 +230,37 @@ def test_decision_batch_reports_top_level_credits():
     client, _ = make_client({"exchanges": [ex("POST", "/decisions", resp)]})
     client.make_decision("is_b2b", {"records": [{"domain": "a.example"}, {"domain": "b.example"}]})
     assert client.budget.reported == 0.28
+
+
+def test_refused_reservation_leaves_the_budget_untouched():
+    budget = CreditBudget(10.0)
+    assert budget.reserve([("decision", 2.0)], "POST /decisions") == 3.0  # plus the first-use allowance
+    with pytest.raises(BudgetExceededError):
+        budget.reserve([("company", 20.0)], "GET /company")
+    assert budget.reserved == 3.0
+    assert budget.published == 2.0
+    # The refused request kept no allowance: the next fractional reservation for a
+    # category already seen is charged the plain amount.
+    assert budget.reserve([("decision", 1.0)], "POST /decisions") == 1.0
+    assert budget.reserved == 4.0
+    # A reservation that fits still succeeds after the refusal.
+    assert budget.reserve([("company", 5.0)], "GET /company") == 5.0
+    assert budget.reserved == 9.0
+
+
+def test_release_returns_a_refused_requests_hold():
+    budget = CreditBudget(100.0)
+    hold = budget.reserve([("decision", 4.0)], "POST /decisions")
+    assert hold == 5.0
+    budget.release(hold, 4.0)
+    assert budget.reserved == 0.0
+    assert budget.published == 0.0
+    assert budget.summary()["reserved_by_this_code"] == 0.0
+
+
+def test_release_never_drives_the_budget_negative():
+    budget = CreditBudget(10.0)
+    assert budget.reserve([("company", 2.0)], "GET /company") == 2.0
+    budget.release(5.0, 9.0)
+    assert budget.reserved == 0.0
+    assert budget.published == 0.0
